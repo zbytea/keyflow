@@ -24,7 +24,7 @@ Keyflow 在文件保存后计算差异，把新增内容逐字打出来，删掉
 需要 macOS 13 或更新版本，以及带 Swift 的 Xcode Command Line Tools。已在 Apple Silicon 上测试。
 
 ```sh
-git clone https://github.com/ava131/keyflow.git
+git clone https://github.com/zbytea/keyflow.git
 cd keyflow
 ./build.sh
 open Keyflow.app
