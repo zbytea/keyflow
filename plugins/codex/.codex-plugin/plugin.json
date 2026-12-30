@@ -1,11 +1,13 @@
 {
   "name": "keyflow",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Watch local code changes type themselves out inside your conversation.",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",
   "interface": {
     "displayName": "Keyflow",
+    "composerIcon": "./icon.png",
+    "logo": "./icon.png",
     "shortDescription": "Replay saved edits, one character at a time.",
     "longDescription": "Watch your project in a live, interactive code player. Browse recent edits, change speed, or skip to the latest save. Runs locally without Keyflow.app.",
     "category": "Developer Tools",

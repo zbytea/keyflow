@@ -63,6 +63,12 @@ select{color:var(--green);background:var(--wash);font-variant-numeric:tabular-nu
 #msg{color:var(--rose);padding:6px 12px 12px;font-size:12px;overflow-wrap:anywhere}
 @media(max-width:430px){#project{max-width:25vw}.row code{font-size:12px}.no{width:27px}.sign{width:18px}header{padding:8px;gap:5px}footer{padding:6px}button{font-size:12px;padding:5px 6px}#status:not(.live){display:none}}
 @media(prefers-reduced-motion:reduce){.cursor:after{animation:none}}
+:root[data-panel] main{border:0;border-radius:0;display:flex;flex-direction:column;min-height:280px;height:100dvh}
+:root[data-panel] #panel{display:flex;flex:1;min-height:0;flex-direction:column}
+:root[data-panel] #stage{flex:1;min-height:110px;height:auto}
+:root[data-panel] #project{max-width:none}
+:root[data-panel] #idle{font-size:clamp(13px,3.6vw,18px)}
+#sample{margin:16px auto 0;color:var(--green);background:var(--wash)}
 </style></head>
 <body>
 <main id="card">
@@ -78,7 +84,7 @@ select{color:var(--green);background:var(--wash);font-variant-numeric:tabular-nu
 <section id="panel" hidden>
 <div class="file"><span id="filename">Waiting for changes</span><span class="muted" id="info"></span><span id="adds"></span><span id="subs"></span></div>
 <div id="stage">
-<div id="idle"><span class="cursor"><span class="kw">import</span> <span class="func">numpy</span> <span class="kw">as</span> np</span><small># Waiting for file changes</small></div>
+<div id="idle"><span class="cursor"><span class="kw">import</span> <span class="func">numpy</span> <span class="kw">as</span> np</span><small># Waiting for file changes</small><button id="sample" hidden>Play demo</button></div>
 <div id="lines" hidden></div><div id="history" hidden></div>
 </div>
 <div class="bar"><div id="progress"></div></div>

@@ -1,5 +1,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
+const panel = document.documentElement.hasAttribute('data-panel');
+let attached=false, resumePanel=false;
 const paths = {
   replay:'M3 10a9 9 0 1 1 1 7M3 4v6h6', pause:'M8 5v14M16 5v14',
   play:'M6 4l13 8-13 8z', skip:'M5 5l11 7-11 7zM19 5v14',
@@ -33,7 +35,8 @@ function message(text=''){ $('msg').textContent=text; $('msg').hidden=!text }
 function status(text){ $('status').textContent=text; $('status').className=text==='Watching'?'live':'' }
 function controls(){
   $('panel').hidden=$('close').hidden=!opened;
-  $('expand').hidden=!opened||!canExpand;
+  $('expand').hidden=panel||!opened||!canExpand;
+  $('sample').hidden=!panel||!watching||!demo||changes.length>0;
   $('open').hidden=opened||!session;
   $('demo').hidden=opened||!demo;
   $('skip').disabled=!current || (pos===total && !queue.length);
@@ -172,13 +175,18 @@ function context(ctx){
   controls();
 }
 function attach(meta){
-  if(!meta?.demo || opened)return;
+  if(!meta?.demo || opened || (panel && attached))return;
+  attached=true;
   session=meta.session; demo=meta.demo;
   $('project').textContent=meta.project||'Show your work.';
   $('project').title=meta.path||'Play a NumPy example';
   $('open').title=meta.path?'Watch '+meta.path:'';
   controls();
-  if(!session)$('demo').click();
+  if(panel){
+    if(!session){message(meta.notice||'Select a local project first.');return}
+    if(document.hidden)resumePanel=true;
+    else $('open').click();
+  }else if(!session)$('demo').click();
 }
 window.addEventListener('message',event=>{
   if(event.source!==window.parent || window.parent===window)return;
@@ -190,7 +198,7 @@ window.addEventListener('message',event=>{
     if(m.error)job.reject(Error(m.error.message));else job.resolve(m.result);
   } else if(m.method==='ui/notifications/tool-result')attach(m.params?._meta);
   else if(m.method==='ui/notifications/host-context-changed')context(m.params);
-  else if(m.method==='ui/resource-teardown'){closePanel();send({id:m.id,result:{}})}
+  else if(m.method==='ui/resource-teardown'){resumePanel=false;closePanel();send({id:m.id,result:{}})}
 });
 async function sync(action){
   const args={session,action,after:received};
@@ -213,7 +221,7 @@ async function pump(token,action){
         if(item.id===readThrough && $('history').hidden)play(item,true);
         continue;
       }
-      if(!paused && pos===total && !queue.length && $('history').hidden)play(item);
+      if(!paused && (pos===total || current?.id===0) && !queue.length && $('history').hidden)play(item);
       else {queue.push(item);if(queue.length>64)queue.shift()}
     }
     if(data.events.length && !$('history').hidden)listHistory();
@@ -233,19 +241,25 @@ function closePanel(){
   $('progress').style.width='0%'; status(''); controls();
 }
 $('demo').onclick=()=>{message(); opened=true;status('Demo');play(demo)};
+$('sample').onclick=()=>{paused=false;play(demo)};
 $('open').onclick=()=>{message(); opened=watching=true; status('Starting');controls();pump(++epoch,'start')};
-$('close').onclick=()=>{closePanel(); if(full)$('expand').click()};
+$('close').onclick=()=>{resumePanel=false;closePanel(); if(full&&!panel)$('expand').click()};
 $('expand').onclick=async()=>{
   try{context(await request('ui/request-display-mode',{mode:full?'inline':'fullscreen'}))}
   catch(e){message(e.message)}
 };
-window.addEventListener('pagehide',closePanel);
+window.addEventListener('pagehide',()=>{resumePanel=false;closePanel()});
+document.addEventListener('visibilitychange',()=>{
+  if(!panel)return;
+  if(document.hidden && watching){resumePanel=true;closePanel()}
+  else if(!document.hidden && resumePanel){resumePanel=false;$('open').click()}
+});
 controls();
 if(window.parent!==window){
-  request('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'Keyflow',version:'0.1.0'},appCapabilities:{}})
+  request('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'Keyflow',version:'0.2.0'},appCapabilities:{}})
     .then(r=>{
       context(r.hostContext);
       send({method:'ui/notifications/initialized',params:{}});
-      new ResizeObserver(()=>send({method:'ui/notifications/size-changed',params:{height:$('card').offsetHeight}})).observe($('card'));
+      if(!panel)new ResizeObserver(()=>send({method:'ui/notifications/size-changed',params:{height:$('card').offsetHeight}})).observe($('card'));
     }).catch(e=>message(e.message));
 }

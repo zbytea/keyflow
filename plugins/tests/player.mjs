@@ -11,7 +11,7 @@ const root=join(tmp,'what-if');
 await mkdir(root);
 const file=join(root,'code.py');
 await writeFile(file,'import numpy as np\nx = 1\n');
-const child=spawn(resolve('.build/keyflow-market/plugins/keyflow/bin/keyflow'),[],{stdio:['pipe','pipe','inherit']});
+const child=spawn(resolve('.build/keyflow-market/plugins/keyflow/bin/keyflow'),[],{cwd:root,stdio:['pipe','pipe','inherit']});
 let next=0;
 const waiting=new Map();
 createInterface({input:child.stdout}).on('line',line=>{
@@ -28,8 +28,8 @@ let browser;
 try{
   await rpc('initialize',{protocolVersion:'2025-11-25'});
   const tools=(await rpc('tools/list')).tools;
-  assert.deepEqual(tools[1]._meta.ui.visibility,['app']);
-  const uri=tools[0]._meta.ui.resourceUri;
+  assert.deepEqual(tools.find(t=>t.name==='player_sync')._meta.ui.visibility,['app']);
+  const uri=tools.find(t=>t.name==='open_player')._meta.ui.resourceUri;
   const ui=(await rpc('resources/read',{uri})).contents[0];
   assert.equal(ui.mimeType,'text/html;profile=mcp-app');
   const open=directory=>rpc('tools/call',{name:'open_player',arguments:{directory}});
@@ -44,7 +44,7 @@ try{
   page.setDefaultTimeout(7500);
   await page.exposeFunction('hostCall',rpc);
   await page.setContent('<style>body{margin:0}iframe{width:100%;border:0;height:400px}</style><iframe></iframe>');
-  await page.evaluate(({ui,result})=>{
+  const mount=async(ui,result)=>page.evaluate(({ui,result})=>{
     const frame=document.querySelector('iframe');
     window.addEventListener('message',async({data:m})=>{
       const post=x=>frame.contentWindow.postMessage({jsonrpc:'2.0',...x},'*');
@@ -55,8 +55,44 @@ try{
     });
     frame.srcdoc=ui.text;
   },{ui,result});
+  const panel=tools.find(t=>t._meta['openai/ui']?.entrypoints?.some(e=>e.type==='thread'));
+  const panelUI=(await rpc('resources/read',{uri:panel._meta.ui.resourceUri})).contents[0];
+  const launch=await rpc('tools/call',{name:panel.name,arguments:{}});
+  assert.equal(launch._meta.project,'what-if');
+  await mount(panelUI,launch);
   const f=page.frameLocator('iframe'),by=id=>f.locator('#'+id);
   const shot=async name=>by('card').screenshot({path:'.build/keyflow-'+name+'.png'});
+  await f.getByText('Watching',{exact:true}).waitFor();
+  await by('sample').click();
+  await writeFile(file,'import numpy as np\nx = 7\n');
+  await by('lines').getByText('x = 7',{exact:true}).waitFor();
+  await shot('panel');
+  const checkPanel=()=>rpc('tools/call',{name:'player_sync',arguments:{session:launch._meta.session,action:'poll'}});
+  const visibility=hidden=>by('card').evaluate((_,value)=>{
+    Object.defineProperty(document,'hidden',{configurable:true,value});
+    document.dispatchEvent(new Event('visibilitychange'));
+  },hidden);
+  await visibility(true);
+  await by('open').waitFor();
+  await page.waitForTimeout(200);
+  assert.equal((await checkPanel())._meta.active,false);
+  await visibility(false);
+  await f.getByText('Watching',{exact:true}).waitFor();
+  await by('close').click();
+  await by('open').waitFor();
+  await visibility(true);
+  await visibility(false);
+  await page.waitForTimeout(200);
+  assert.equal((await checkPanel())._meta.active,false);
+  await by('open').click();
+  await f.getByText('Watching',{exact:true}).waitFor();
+  await page.evaluate(()=>document.querySelector('iframe').contentWindow.postMessage({jsonrpc:'2.0',method:'ui/resource-teardown',id:333,params:{}},'*'));
+  await page.waitForTimeout(200);
+  assert.equal((await checkPanel())._meta.active,false);
+  console.log('PASS: thread panel starts without a prompt, preempts the demo, releases on close and teardown');
+  await page.reload();
+  await page.setContent('<style>body{margin:0}iframe{width:100%;border:0;height:400px}</style><iframe></iframe>');
+  await mount(ui,result);
   await by('open').waitFor();
   await shot('entry');
   await by('demo').click();

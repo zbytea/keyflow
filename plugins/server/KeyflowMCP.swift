@@ -1,7 +1,13 @@
 import Foundation
 
 typealias Object = [String:Any]
-private let resource = "ui://keyflow/player-v1.html"
+private let resource = "ui://keyflow/player-v2.html"
+private let panelResource = "ui://keyflow/thread-v2.html"
+private let bin = URL(fileURLWithPath:CommandLine.arguments[0]).deletingLastPathComponent()
+private let icons: [Object] = {
+    guard let data = try? Data(contentsOf:bin.deletingLastPathComponent().appendingPathComponent("icon.png")) else { return [] }
+    return [["src":"data:image/png;base64," + data.base64EncodedString(), "mimeType":"image/png","sizes":["64x64"]]]
+}()
 private let mime = "text/html;profile=mcp-app"
 private let annotations: Object = ["readOnlyHint":true, "destructiveHint":false, "openWorldHint":false]
 private let tools: [Object] = [
@@ -21,7 +27,14 @@ private let tools: [Object] = [
          "after":["type":"integer","minimum":0]] as Object,
          "required":["session","action"],"additionalProperties":false] as Object,
      "annotations":annotations,
-     "_meta":["ui":["visibility":["app"]],"openai/visibility":"private","openai/widgetAccessible":true] as Object]
+     "_meta":["ui":["visibility":["app"]],"openai/visibility":"private","openai/widgetAccessible":true] as Object],
+    ["name":"keyflow_panel", "title":"Keyflow", "icons":icons,
+     "description":"Open a live replay tab in the current local conversation.",
+     "inputSchema":["type":"object", "properties":Object(), "additionalProperties":false] as Object,
+     "annotations":annotations,
+     "_meta":["ui":["resourceUri":panelResource,"visibility":["app"]] as Object,
+              "openai/ui":["entrypoints":[["type":"thread"]]],
+              "openai/widgetAccessible":true] as Object]
 ]
 
 private func result(_ message:String, _ meta:Object = [:], error:Bool = false) -> Object {
@@ -85,8 +98,7 @@ private final class Session {
 
 private final class Server {
     var sessions = [String:Session]()
-    let html = try! String(contentsOf:URL(fileURLWithPath:CommandLine.arguments[0])
-        .deletingLastPathComponent().appendingPathComponent("player.html"),encoding:.utf8)
+    let html = try! String(contentsOf:bin.appendingPathComponent("player.html"),encoding:.utf8)
 
     func expire() {
         let now = ProcessInfo.processInfo.systemUptime
@@ -97,10 +109,14 @@ private final class Server {
         }
     }
     func call(_ name:String, _ args:Object) -> Object {
-        if name == "open_player" {
-            var meta:Object = ["demo":record(.demo,id:0)]
-            if args["demo"] as? Bool != true {
-                guard let raw = args["directory"] as? String, raw.hasPrefix("/"), !raw.contains("\0") else {
+        if name == "open_player" || name == "keyflow_panel" {
+            // The thread entrypoint receives {}. Codex starts the local stdio
+            // server in this thread's cwd. Never guess from a different chat.
+            let panel = name == "keyflow_panel"
+            var meta:Object = ["demo":record(.demo,id:0),"threadPanel":panel]
+            if panel || args["demo"] as? Bool != true {
+                let directory = panel ? FileManager.default.currentDirectoryPath : args["directory"] as? String
+                guard let raw = directory, raw.hasPrefix("/"), !raw.contains("\0") else {
                     return result("Select a local project or request a demo.",error:true)
                 }
                 let root = URL(fileURLWithPath:raw).resolvingSymlinksInPath().standardizedFileURL
@@ -110,6 +126,10 @@ private final class Server {
                       !root.pathComponents.contains(where:{ $0.hasPrefix(".") && $0 != ".worktrees" }),
                       (try? root.resourceValues(forKeys:[.isDirectoryKey]).isDirectory) == true,
                       FileManager.default.isReadableFile(atPath:root.path) else {
+                    if panel {
+                        meta["notice"] = "Open Keyflow in a local project to watch files."
+                        return result("No local project selected.",meta)
+                    }
                     return result("Choose a readable, non-hidden project folder.",error:true)
                 }
                 if sessions.count >= 24 {
@@ -124,7 +144,7 @@ private final class Server {
                 meta["project"] = root.lastPathComponent
                 meta["path"] = root.path
             }
-            return result("Keyflow is ready. Use Open in the card to watch, or Play demo for sample code.",meta)
+            return result(panel ? "Keyflow" : "Keyflow is ready. Use Open in the card to watch, or Play demo for sample code.",meta)
         }
         guard name == "player_sync", let key = args["session"] as? String, let session = sessions[key],
               let action = args["action"] as? String else {
@@ -156,14 +176,18 @@ private final class Server {
             let v = params["protocolVersion"] as? String ?? ""
             reply["result"] = ["protocolVersion":["2024-11-05","2025-03-26","2025-06-18","2025-11-25"].contains(v) ? v : "2025-11-25",
                 "capabilities":["tools":Object(),"resources":Object()],
-                "serverInfo":["name":"keyflow","version":"0.1.0"]] as Object
+                "serverInfo":["name":"keyflow","version":"0.2.0","icons":icons] as Object] as Object
         case "ping": reply["result"] = Object()
         case "tools/list": reply["result"] = ["tools":tools]
-        case "resources/list": reply["result"] = ["resources":[["uri":resource,"name":"Keyflow","mimeType":mime]]]
+        case "resources/list": reply["result"] = ["resources":[
+            ["uri":resource,"name":"Keyflow card","mimeType":mime],
+            ["uri":panelResource,"name":"Keyflow","mimeType":mime]]]
         case "resources/templates/list": reply["result"] = ["resourceTemplates":[Object]()]
-        case "resources/read" where params["uri"] as? String == resource:
+        case "resources/read" where [resource,panelResource].contains(params["uri"] as? String ?? ""):
+            let panel = params["uri"] as? String == panelResource
+            let text = panel ? html.replacingOccurrences(of:"<html lang=\"en\">",with:"<html lang=\"en\" data-panel>") : html
             let meta:Object = ["ui":["prefersBorder":false,"csp":["connectDomains":[String](),"resourceDomains":[String]()]] as Object]
-            reply["result"] = ["contents":[["uri":resource,"mimeType":mime,"text":html,"_meta":meta] as Object]]
+            reply["result"] = ["contents":[["uri":panel ? panelResource : resource,"mimeType":mime,"text":text,"_meta":meta] as Object]]
         case "tools/call": reply["result"] = call(params["name"] as? String ?? "",params["arguments"] as? Object ?? [:])
         default: reply["error"] = ["code":-32601,"message":"Unknown method or resource"] as Object
         }

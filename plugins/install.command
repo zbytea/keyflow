@@ -7,4 +7,4 @@ command -v codex >/dev/null || { echo "Install Codex CLI first."; exit 1; }
 codex plugin marketplace add "$PWD/.build/keyflow-market"
 codex plugin add keyflow@keyflow-local
 codex mcp get keyflow --json
-echo 'Open a new local Codex chat and type $keyflow and select Keyflow from the suggestions.'
+echo 'Open the tab menu in a local Codex chat and choose Keyflow.'
