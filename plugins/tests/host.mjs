@@ -34,9 +34,23 @@ try{
   const skill=skills.data[0].skills.find(s=>s.pluginId==='keyflow@keyflow-local');
   console.log('Skill',skill?.name,skill?.enabled);
   assert(skill?.enabled);
+  const server='keyflow';
+  // Desktop builds the sidebar from the catalog before any thread is active.
+  const catalog=await call('mcpServerStatus/list',{detail:'toolsAndAuthOnly',serverName:server});
+  const home=catalog.data.find(s=>s.name===server).tools.keyflow_home;
+  assert.deepEqual(home._meta['openai/ui'].entrypoints,[{type:'global'}]);
+  assert.deepEqual(home._meta.ui.visibility,['app']);
+  const view=await call('mcpServer/resource/read',{server,uri:home._meta.ui.resourceUri});
+  assert(view.contents[0].text.includes('data-panel data-home'));
+  // Desktop supplies a dedicated thread for global tool calls.
+  const {thread:globalThread}=await call('thread/start',{cwd:process.cwd(),ephemeral:true});
+  const picker=await call('mcpServer/tool/call',{threadId:globalThread.id,server,tool:home.name,arguments:{}});
+  assert(Array.isArray(picker._meta.projects));
+  assert(!picker._meta.session);
+  console.log('PASS: global launcher discovery outside a chat and picker in its own thread');
   const cwd=resolve('Tests');
   const {thread}=await call('thread/start',{cwd,ephemeral:true});
-  const threadId=thread.id,server='keyflow';
+  const threadId=thread.id;
   const status=await call('mcpServerStatus/list',{threadId,serverName:server});
   const item=status.data.find(s=>s.name===server);
   console.log('Server',item?.pluginId,item?.runtimeStatus,Object.keys(item?.tools||{}));

@@ -1,8 +1,10 @@
 import Foundation
+import SQLite3
 
 typealias Object = [String:Any]
 private let resource = "ui://keyflow/player-v2.html"
 private let panelResource = "ui://keyflow/thread-v2.html"
+private let homeResource = "ui://keyflow/home-v1.html"
 private let bin = URL(fileURLWithPath:CommandLine.arguments[0]).deletingLastPathComponent()
 private let icons: [Object] = {
     guard let data = try? Data(contentsOf:bin.deletingLastPathComponent().appendingPathComponent("icon.png")) else { return [] }
@@ -28,6 +30,18 @@ private let tools: [Object] = [
          "required":["session","action"],"additionalProperties":false] as Object,
      "annotations":annotations,
      "_meta":["ui":["visibility":["app"]],"openai/visibility":"private","openai/widgetAccessible":true] as Object],
+    ["name":"keyflow_home", "title":"Keyflow", "icons":icons,
+     "description":"Choose a local Codex project to replay.",
+     "inputSchema":["type":"object","properties":Object(),"additionalProperties":false] as Object,
+     "annotations":annotations,
+     "_meta":["ui":["resourceUri":homeResource,"visibility":["app"]] as Object,
+              "openai/ui":["entrypoints":[["type":"global"]]],
+              "openai/widgetAccessible":true] as Object],
+    ["name":"keyflow_projects","title":"Keyflow projects",
+     "description":"Refresh the project picker or select a listed project.",
+     "inputSchema":["type":"object","properties":["path":["type":"string"]],"additionalProperties":false] as Object,
+     "annotations":annotations,
+     "_meta":["ui":["visibility":["app"]],"openai/visibility":"private","openai/widgetAccessible":true] as Object],
     ["name":"keyflow_panel", "title":"Keyflow", "icons":icons,
      "description":"Open a live replay tab in the current local conversation.",
      "inputSchema":["type":"object", "properties":Object(), "additionalProperties":false] as Object,
@@ -36,6 +50,30 @@ private let tools: [Object] = [
               "openai/ui":["entrypoints":[["type":"thread"]]],
               "openai/widgetAccessible":true] as Object]
 ]
+
+// Global views have no reliable chat cwd. Read only the local project catalog,
+// on demand. A missing or incompatible catalog must never select a fallback cwd.
+private func projects() -> [[String:String]] {
+    let home = ProcessInfo.processInfo.environment["CODEX_HOME"]
+        ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex").path
+    var db:OpaquePointer?, stmt:OpaquePointer?
+    defer { sqlite3_finalize(stmt); sqlite3_close(db) }
+    let query = """
+        SELECT p.name, r.path FROM projects p JOIN project_roots r ON p.id=r.project_id
+        ORDER BY p.position, r.position
+        """
+    guard sqlite3_open_v2(home + "/state_5.sqlite",&db,SQLITE_OPEN_READONLY,nil) == SQLITE_OK,
+          sqlite3_prepare_v2(db,query,-1,&stmt,nil) == SQLITE_OK else { return [] }
+    var list = [[String:String]](), seen = Set<String>()
+    while sqlite3_step(stmt) == SQLITE_ROW {
+        guard let name = sqlite3_column_text(stmt,0), let path = sqlite3_column_text(stmt,1) else { continue }
+        let raw = String(cString:path)
+        if raw.hasPrefix("/"), seen.insert(raw).inserted {
+            list.append(["name":String(cString:name),"path":raw])
+        }
+    }
+    return list
+}
 
 private func result(_ message:String, _ meta:Object = [:], error:Bool = false) -> Object {
     ["content":[["type":"text","text":message]], "_meta":meta, "isError":error]
@@ -109,6 +147,16 @@ private final class Server {
         }
     }
     func call(_ name:String, _ args:Object) -> Object {
+        if name == "keyflow_home" || name == "keyflow_projects" {
+            let list = projects()
+            if name == "keyflow_projects", let path = args["path"] as? String {
+                guard list.contains(where:{ $0["path"] == path }) else {
+                    return result("Project no longer listed. Refresh and try again.",error:true)
+                }
+                return call("open_player",["directory":path])
+            }
+            return result("Keyflow",["projects":list,"demo":record(.demo,id:0)])
+        }
         if name == "open_player" || name == "keyflow_panel" {
             // The thread entrypoint receives {}. Codex starts the local stdio
             // server in this thread's cwd. Never guess from a different chat.
@@ -176,18 +224,20 @@ private final class Server {
             let v = params["protocolVersion"] as? String ?? ""
             reply["result"] = ["protocolVersion":["2024-11-05","2025-03-26","2025-06-18","2025-11-25"].contains(v) ? v : "2025-11-25",
                 "capabilities":["tools":Object(),"resources":Object()],
-                "serverInfo":["name":"keyflow","version":"0.2.0","icons":icons] as Object] as Object
+                "serverInfo":["name":"keyflow","version":"0.3.0","icons":icons] as Object] as Object
         case "ping": reply["result"] = Object()
         case "tools/list": reply["result"] = ["tools":tools]
         case "resources/list": reply["result"] = ["resources":[
             ["uri":resource,"name":"Keyflow card","mimeType":mime],
-            ["uri":panelResource,"name":"Keyflow","mimeType":mime]]]
+            ["uri":panelResource,"name":"Keyflow","mimeType":mime],
+            ["uri":homeResource,"name":"Keyflow projects","mimeType":mime]]]
         case "resources/templates/list": reply["result"] = ["resourceTemplates":[Object]()]
-        case "resources/read" where [resource,panelResource].contains(params["uri"] as? String ?? ""):
-            let panel = params["uri"] as? String == panelResource
-            let text = panel ? html.replacingOccurrences(of:"<html lang=\"en\">",with:"<html lang=\"en\" data-panel>") : html
+        case "resources/read" where [resource,panelResource,homeResource].contains(params["uri"] as? String ?? ""):
+            let uri = params["uri"] as? String ?? resource
+            let flags = uri == homeResource ? " data-panel data-home" : " data-panel"
+            let text = uri == resource ? html : html.replacingOccurrences(of:"<html lang=\"en\">",with:"<html lang=\"en\"" + flags + ">")
             let meta:Object = ["ui":["prefersBorder":false,"csp":["connectDomains":[String](),"resourceDomains":[String]()]] as Object]
-            reply["result"] = ["contents":[["uri":panel ? panelResource : resource,"mimeType":mime,"text":text,"_meta":meta] as Object]]
+            reply["result"] = ["contents":[["uri":uri,"mimeType":mime,"text":text,"_meta":meta] as Object]]
         case "tools/call": reply["result"] = call(params["name"] as? String ?? "",params["arguments"] as? Object ?? [:])
         default: reply["error"] = ["code":-32601,"message":"Unknown method or resource"] as Object
         }

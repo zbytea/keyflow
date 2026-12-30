@@ -1,6 +1,6 @@
 {
   "name": "keyflow",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Watch local code changes type themselves out inside your conversation.",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",

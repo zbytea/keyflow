@@ -69,6 +69,20 @@ select{color:var(--green);background:var(--wash);font-variant-numeric:tabular-nu
 :root[data-panel] #project{max-width:none}
 :root[data-panel] #idle{font-size:clamp(13px,3.6vw,18px)}
 #sample{margin:16px auto 0;color:var(--green);background:var(--wash)}
+#picker{flex:1;min-height:0;overflow:auto;padding:clamp(18px,7vh,70px) 18px 24px}
+#picker>div{max-width:640px;margin:auto}
+#picker h1{font-size:clamp(22px,4vw,32px);letter-spacing:-.04em;margin:0 0 10px}
+#picker p{color:var(--soft);margin:0;line-height:1.5}
+#picker .group{margin:24px 0 10px}
+#filter{flex:1;min-width:0;font:inherit;border:1px solid var(--trim);color:inherit;background:var(--code);padding:9px 12px;border-radius:9px;outline-color:var(--green)}
+#projects button{width:100%;text-align:left;gap:12px;justify-content:start;padding:13px 10px}
+#projects button:before{content:"›";font:22px/1 ui-monospace,monospace;background:var(--wash);color:var(--green);border-radius:9px;flex:none;padding:6px 11px}
+#projects span,#projects small{display:block;overflow:hidden;text-overflow:ellipsis}
+#projects span{font-size:14px;font-weight:600}
+#projects small{font:11px/1.5 ui-monospace,monospace;margin-top:3px;color:var(--soft)}
+#projects p{padding:16px 0}
+:root[data-home] header{border-bottom:1px solid var(--trim)}
+:root[data-home] #msg{order:-1;padding-top:10px}
 </style></head>
 <body>
 <main id="card">
@@ -76,11 +90,19 @@ select{color:var(--green);background:var(--wash);font-variant-numeric:tabular-nu
 <svg class="brand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5v14M15 5l-8 7 8 7M20 5v14"/></svg>
 <strong>Keyflow</strong><span id="project">Show your work.</span><div class="spacer"></div>
 <span id="status" role="status"></span>
-<button id="demo">Play demo</button>
+<button id="demo" hidden>Play demo</button>
 <button class="primary" id="open" hidden>Open</button>
 <button class="icon" id="expand" aria-label="Expand" title="Expand" hidden></button>
 <button class="icon" id="close" aria-label="Close Keyflow" title="Stop watching and close" hidden></button>
 </header>
+<section id="picker" hidden>
+<div>
+<h1>Choose a project<span class="cursor"></span></h1>
+<p>Pick a local Codex project to watch new edits as they happen.</p>
+<div class="group"><input id="filter" type="search" placeholder="Find a project" aria-label="Find a project"><button id="refresh">Refresh</button></div>
+<div id="projects"></div>
+</div>
+</section>
 <section id="panel" hidden>
 <div class="file"><span id="filename">Waiting for changes</span><span class="muted" id="info"></span><span id="adds"></span><span id="subs"></span></div>
 <div id="stage">

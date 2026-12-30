@@ -1,6 +1,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const panel = document.documentElement.hasAttribute('data-panel');
+const home = document.documentElement.hasAttribute('data-home');
 let attached=false, resumePanel=false;
 const paths = {
   replay:'M3 10a9 9 0 1 1 1 7M3 4v6h6', pause:'M8 5v14M16 5v14',
@@ -34,10 +35,11 @@ let epoch=0, pollTimer, last=0, fraction=0, readThrough=0;
 function message(text=''){ $('msg').textContent=text; $('msg').hidden=!text }
 function status(text){ $('status').textContent=text; $('status').className=text==='Watching'?'live':'' }
 function controls(){
+  $('picker').hidden=!home||opened;
   $('panel').hidden=$('close').hidden=!opened;
   $('expand').hidden=panel||!opened||!canExpand;
   $('sample').hidden=!panel||!watching||!demo||changes.length>0;
-  $('open').hidden=opened||!session;
+  $('open').hidden=home||opened||!session;
   $('demo').hidden=opened||!demo;
   $('skip').disabled=!current || (pos===total && !queue.length);
   $('replay').disabled=!current;
@@ -174,10 +176,49 @@ function context(ctx){
   $('expand').title=full?'Exit fullscreen':'Expand';
   controls();
 }
+let catalog=[];
+function renderProjects(){
+  const filter=$('filter').value.trim().toLowerCase();
+  const list=$('projects');
+  list.replaceChildren();
+  for(const {name,path} of catalog){
+    if(!(name+' '+path).toLowerCase().includes(filter))continue;
+    const item=el('button','',''),label=el('span','',name);
+    label.append(el('small','',path));
+    item.title=path;
+    item.append(label);
+    item.onclick=()=>chooseProject(path);
+    list.append(item);
+  }
+  if(!list.childElementCount)list.append(el('p','',catalog.length?'No matching projects.':'No local projects found. Add one in Codex and refresh, or play the demo.'));
+}
+async function chooseProject(path){
+  if($('refresh').disabled||opened)return;
+  const token=epoch;
+  $('refresh').disabled=$('demo').disabled=true;
+  $('projects').inert=true;
+  message();
+  try{
+    const res=await request('tools/call',{name:'keyflow_projects',arguments:path?{path}:{}});
+    if(token!==epoch)return;
+    if(res?.isError||!res?._meta)throw Error(res?.content?.[0]?.text||'Could not load projects.');
+    if(!path){catalog=res._meta.projects;demo=res._meta.demo;renderProjects();controls();return}
+    if(!res._meta.session)throw Error('Select a readable project.');
+    session=res._meta.session;
+    $('project').textContent=res._meta.project;
+    $('project').title=res._meta.path;
+    if(document.hidden)resumePanel=true;
+    else $('open').click();
+  }catch(e){if(token===epoch)message(e.message)}
+  finally{$('projects').inert=false;$('refresh').disabled=$('demo').disabled=false}
+}
+$('filter').oninput=renderProjects;
+$('refresh').onclick=()=>chooseProject();
 function attach(meta){
   if(!meta?.demo || opened || (panel && attached))return;
   attached=true;
   session=meta.session; demo=meta.demo;
+  if(home){catalog=meta.projects||[];renderProjects();controls();return}
   $('project').textContent=meta.project||'Show your work.';
   $('project').title=meta.path||'Play a NumPy example';
   $('open').title=meta.path?'Watch '+meta.path:'';
@@ -232,6 +273,11 @@ async function pump(token,action){
 function closePanel(){
   ++epoch; stopFrame(); clearTimeout(pollTimer);
   if(watching)sync('close').catch(()=>{});
+  if(home&&!resumePanel){
+    session=null;
+    $('project').textContent='Show your work.';
+    $('project').title='';
+  }
   opened=watching=paused=false;
   queue=[]; changes=[]; current=null; steps=[]; readThrough=received=latest=total=pos=0;
   $('history').hidden=$('lines').hidden=true;
@@ -256,7 +302,7 @@ document.addEventListener('visibilitychange',()=>{
 });
 controls();
 if(window.parent!==window){
-  request('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'Keyflow',version:'0.2.0'},appCapabilities:{}})
+  request('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'Keyflow',version:'0.3.0'},appCapabilities:{}})
     .then(r=>{
       context(r.hostContext);
       send({method:'ui/notifications/initialized',params:{}});
