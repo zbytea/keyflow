@@ -43,7 +43,17 @@ try{
   const page=await browser.newPage({viewport:{width:580,height:440}});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   page.setDefaultTimeout(7500);
-  await page.exposeFunction('hostCall',rpc);
+  // A fixture must never launch a macOS window.
+  const floating=[],starts=[];
+  let launchError='';
+  await page.exposeFunction('hostCall',(method,params)=>{
+    if(params.name==='keyflow_float'){
+      floating.push(params.arguments);
+      return launchError?{isError:true,content:[{type:'text',text:launchError}]}:{isError:false};
+    }
+    if(params.name==='player_sync'&&params.arguments.action==='start')starts.push(params.arguments.session);
+    return rpc(method,params);
+  });
   await page.setContent('<style>body{margin:0}iframe{width:100%;border:0;height:400px}</style><iframe></iframe>');
   const mount=async(ui,result)=>page.evaluate(({ui,result})=>{
     const frame=document.querySelector('iframe');
@@ -100,37 +110,49 @@ try{
   await page.setContent('<style>body{margin:0}iframe{width:100%;border:0;height:400px}</style><iframe></iframe>');
   await mount(homeUI,init);
   await f.getByText(/No local projects/).waitFor();
+  const previousStarts=starts.length;
+  await by('floatHome').click();
+  await by('msg').getByText(/Select a chat/).waitFor();
+  assert.deepEqual(floating,[{}]);
+  assert(await by('panel').isHidden());
   const db=join(tmp,'state_5.sqlite');
   const sql=query=>execFileSync('sqlite3',[db,query]);
   sql(`CREATE TABLE projects(id TEXT,name TEXT,position INTEGER);
        CREATE TABLE project_roots(project_id TEXT,path TEXT,position INTEGER);
        INSERT INTO projects VALUES ('a','Example',2),('b','what-if',1);
        INSERT INTO project_roots VALUES ('a','/tmp/example',0),('b','${root.replaceAll("'","''")}',0);`);
-  const select=path=>rpc('tools/call',{name:'keyflow_projects',arguments:{path}});
-  assert((await select(tmp)).isError);
   await by('refresh').click();
   await by('projects').locator('button').first().getByText('what-if').waitFor();
   await shot('home');
   await by('filter').fill('WHAT');
   assert.equal(await by('projects').locator('button').count(),1);
   await by('projects').locator('button').click();
-  await f.getByText('Watching',{exact:true}).waitFor();
-  await writeFile(file,'import numpy as np\nx = 9\n');
-  await by('lines').getByText('x = 9',{exact:true}).waitFor();
-  await by('close').click();
-  await by('picker').waitFor();
-  sql('DELETE FROM project_roots');
+  await by('msg').getByText(/Select a chat/).waitFor();
+  assert.deepEqual(floating,[{},{path:root}]);
+  assert(await by('picker').isVisible());
+  assert(await by('panel').isHidden());
+  launchError='Project no longer listed.';
   await by('projects').locator('button').click();
   await by('msg').getByText(/no longer listed/).waitFor();
+  assert(await by('floatHome').isEnabled());
+  launchError='';
   await by('demo').click();
   await by('close').click();
   await by('picker').waitFor();
-  console.log('PASS: sidebar empty state, refresh, ordering, search, selection, save, return, stale project and demo');
+  assert.equal(starts.length,previousStarts);
+  console.log('PASS: sidebar refresh, search, floating window requests, error recovery and demo without an inline watcher');
   await page.reload();
   await page.setContent('<style>body{margin:0}iframe{width:100%;border:0;height:400px}</style><iframe></iframe>');
   await mount(ui,result);
   await by('open').waitFor();
   await shot('entry');
+  await page.setViewportSize({width:330,height:420});
+  assert(await by('floatCard').evaluate(e=>e.getBoundingClientRect().right<=innerWidth));
+  await by('floatCard').click();
+  await by('msg').getByText(/Floating window opened/).waitFor();
+  assert.deepEqual(floating.at(-1),{});
+  assert.equal(starts.length,previousStarts);
+  await page.setViewportSize({width:580,height:440});
   await by('demo').click();
   await by('lines').getByText('print(p.round(3))',{exact:true}).waitFor();
   await shot('demo');

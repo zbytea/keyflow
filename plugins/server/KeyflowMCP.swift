@@ -1,10 +1,9 @@
 import Foundation
-import SQLite3
 
 typealias Object = [String:Any]
-private let resource = "ui://keyflow/player-v2.html"
-private let panelResource = "ui://keyflow/thread-v2.html"
-private let homeResource = "ui://keyflow/home-v1.html"
+private let resource = "ui://keyflow/player-v3.html"
+private let panelResource = "ui://keyflow/thread-v3.html"
+private let homeResource = "ui://keyflow/home-v2.html"
 private let bin = URL(fileURLWithPath:CommandLine.arguments[0]).deletingLastPathComponent()
 private let icons: [Object] = {
     guard let data = try? Data(contentsOf:bin.deletingLastPathComponent().appendingPathComponent("icon.png")) else { return [] }
@@ -12,9 +11,14 @@ private let icons: [Object] = {
 }()
 private let mime = "text/html;profile=mcp-app"
 private let annotations: Object = ["readOnlyHint":true, "destructiveHint":false, "openWorldHint":false]
+private let launcher:Object = [
+    "type":"global",
+    "quickAction":["title":"Open floating window","icons":icons,
+                   "target":["type":"tool","name":"keyflow_float","arguments":Object()] as Object] as Object
+]
 private let tools: [Object] = [
     ["name":"open_player", "title":"Open Keyflow",
-     "description":"Show an interactive code replay panel. Pass only the current user-requested local project directory, or demo=true for sample code. Monitoring starts when the user clicks Open in the panel.",
+     "description":"Show an interactive code replay panel. Pass only the current user-requested local project directory, or demo=true for sample code. Monitoring starts when the user chooses Floating window or Open here.",
      "inputSchema":["type":"object", "properties":[
          "directory":["type":"string","description":"Absolute path to the current local project."],
          "demo":["type":"boolean"]], "additionalProperties":false] as Object,
@@ -35,10 +39,15 @@ private let tools: [Object] = [
      "inputSchema":["type":"object","properties":Object(),"additionalProperties":false] as Object,
      "annotations":annotations,
      "_meta":["ui":["resourceUri":homeResource,"visibility":["app"]] as Object,
-              "openai/ui":["entrypoints":[["type":"global"]]],
+              "openai/ui":["entrypoints":[launcher]],
               "openai/widgetAccessible":true] as Object],
     ["name":"keyflow_projects","title":"Keyflow projects",
-     "description":"Refresh the project picker or select a listed project.",
+     "description":"Refresh the project picker.",
+     "inputSchema":["type":"object","properties":Object(),"additionalProperties":false] as Object,
+     "annotations":annotations,
+     "_meta":["ui":["visibility":["app"]],"openai/visibility":"private","openai/widgetAccessible":true] as Object],
+    ["name":"keyflow_float","title":"Open floating window",
+     "description":"Show the local floating player alongside Codex. Only invoked by user controls.",
      "inputSchema":["type":"object","properties":["path":["type":"string"]],"additionalProperties":false] as Object,
      "annotations":annotations,
      "_meta":["ui":["visibility":["app"]],"openai/visibility":"private","openai/widgetAccessible":true] as Object],
@@ -50,30 +59,6 @@ private let tools: [Object] = [
               "openai/ui":["entrypoints":[["type":"thread"]]],
               "openai/widgetAccessible":true] as Object]
 ]
-
-// Global views have no reliable chat cwd. Read only the local project catalog,
-// on demand. A missing or incompatible catalog must never select a fallback cwd.
-private func projects() -> [[String:String]] {
-    let home = ProcessInfo.processInfo.environment["CODEX_HOME"]
-        ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex").path
-    var db:OpaquePointer?, stmt:OpaquePointer?
-    defer { sqlite3_finalize(stmt); sqlite3_close(db) }
-    let query = """
-        SELECT p.name, r.path FROM projects p JOIN project_roots r ON p.id=r.project_id
-        ORDER BY p.position, r.position
-        """
-    guard sqlite3_open_v2(home + "/state_5.sqlite",&db,SQLITE_OPEN_READONLY,nil) == SQLITE_OK,
-          sqlite3_prepare_v2(db,query,-1,&stmt,nil) == SQLITE_OK else { return [] }
-    var list = [[String:String]](), seen = Set<String>()
-    while sqlite3_step(stmt) == SQLITE_ROW {
-        guard let name = sqlite3_column_text(stmt,0), let path = sqlite3_column_text(stmt,1) else { continue }
-        let raw = String(cString:path)
-        if raw.hasPrefix("/"), seen.insert(raw).inserted {
-            list.append(["name":String(cString:name),"path":raw])
-        }
-    }
-    return list
-}
 
 private func result(_ message:String, _ meta:Object = [:], error:Bool = false) -> Object {
     ["content":[["type":"text","text":message]], "_meta":meta, "isError":error]
@@ -135,6 +120,27 @@ private final class Session {
 }
 
 private final class Server {
+    private let desktopPID = FloatBridge.desktopPID()
+
+    // One button for the entire desktop, even with several MCP connections.
+    // A CLI session or listing tools outside the desktop never opens a window.
+    private func showHelper(_ pid:pid_t,_ command:String) -> Bool {
+        if let response = FloatBridge.send(to:pid,request:command) { return response == "ok" }
+        let child = Process()
+        child.executableURL = bin.appendingPathComponent("KeyflowFloat")
+        child.arguments = [String(pid)]
+        child.currentDirectoryURL = bin
+        child.standardInput = FileHandle.nullDevice
+        child.standardOutput = FileHandle.nullDevice
+        child.standardError = FileHandle.nullDevice
+        do { try child.run() } catch { return false }
+        if command == "launcher" { return true }
+        for _ in 0..<40 {
+            Thread.sleep(forTimeInterval:0.05)
+            if let response = FloatBridge.send(to:pid,request:command) { return response == "ok" }
+        }
+        return false
+    }
     var sessions = [String:Session]()
     let html = try! String(contentsOf:bin.appendingPathComponent("player.html"),encoding:.utf8)
 
@@ -147,15 +153,21 @@ private final class Server {
         }
     }
     func call(_ name:String, _ args:Object) -> Object {
-        if name == "keyflow_home" || name == "keyflow_projects" {
-            let list = projects()
-            if name == "keyflow_projects", let path = args["path"] as? String {
-                guard list.contains(where:{ $0["path"] == path }) else {
-                    return result("Project no longer listed. Refresh and try again.",error:true)
+        if name == "keyflow_float" {
+            var command = "follow"
+            if let path = args["path"] {
+                guard let raw = path as? String, ProjectCatalog().listed(raw) != nil else {
+                    return result("Project unavailable. Refresh the list and try again.",error:true)
                 }
-                return call("open_player",["directory":path])
+                command = "project:" + raw
             }
-            return result("Keyflow",["projects":list,"demo":record(.demo,id:0)])
+            guard let pid = desktopPID, showHelper(pid,command) else {
+                return result("Cannot reach the floating window. Open Keyflow in Codex on this Mac.",error:true)
+            }
+            return result("Floating player opened.")
+        }
+        if name == "keyflow_home" || name == "keyflow_projects" {
+            return result("Keyflow",["projects":ProjectCatalog().projects(),"demo":record(.demo,id:0)])
         }
         if name == "open_player" || name == "keyflow_panel" {
             // The thread entrypoint receives {}. Codex starts the local stdio
@@ -167,13 +179,7 @@ private final class Server {
                 guard let raw = directory, raw.hasPrefix("/"), !raw.contains("\0") else {
                     return result("Select a local project or request a demo.",error:true)
                 }
-                let root = URL(fileURLWithPath:raw).resolvingSymlinksInPath().standardizedFileURL
-                let home = FileManager.default.homeDirectoryForCurrentUser
-                guard root.pathComponents.count >= 3, root.path != home.path,
-                      !root.path.hasPrefix(home.path + "/Library/"),
-                      !root.pathComponents.contains(where:{ $0.hasPrefix(".") && $0 != ".worktrees" }),
-                      (try? root.resourceValues(forKeys:[.isDirectoryKey]).isDirectory) == true,
-                      FileManager.default.isReadableFile(atPath:root.path) else {
+                guard let root = ProjectCatalog.directory(raw) else {
                     if panel {
                         meta["notice"] = "Open Keyflow in a local project to watch files."
                         return result("No local project selected.",meta)
@@ -192,7 +198,7 @@ private final class Server {
                 meta["project"] = root.lastPathComponent
                 meta["path"] = root.path
             }
-            return result(panel ? "Keyflow" : "Keyflow is ready. Use Open in the card to watch, or Play demo for sample code.",meta)
+            return result(panel ? "Keyflow" : "Keyflow is ready. Choose Floating window to keep chatting, Open here to watch inline, or Play demo for sample code.",meta)
         }
         guard name == "player_sync", let key = args["session"] as? String, let session = sessions[key],
               let action = args["action"] as? String else {
@@ -221,10 +227,11 @@ private final class Server {
         var reply:Object = ["jsonrpc":"2.0","id":id]
         switch method {
         case "initialize":
+            if let pid = desktopPID { _ = showHelper(pid,"launcher") }
             let v = params["protocolVersion"] as? String ?? ""
             reply["result"] = ["protocolVersion":["2024-11-05","2025-03-26","2025-06-18","2025-11-25"].contains(v) ? v : "2025-11-25",
                 "capabilities":["tools":Object(),"resources":Object()],
-                "serverInfo":["name":"keyflow","version":"0.3.0","icons":icons] as Object] as Object
+                "serverInfo":["name":"keyflow","version":"0.4.0","icons":icons] as Object] as Object
         case "ping": reply["result"] = Object()
         case "tools/list": reply["result"] = ["tools":tools]
         case "resources/list": reply["result"] = ["resources":[

@@ -32,7 +32,11 @@ function highlight(node,text){
 let session, demo, opened=false, watching=false, paused=false, full=false, canExpand=false;
 let current, changes=[], queue=[], steps=[], pos=0, total=0, frame, delayed, latest=0, received=0;
 let epoch=0, pollTimer, last=0, fraction=0, readThrough=0;
-function message(text=''){ $('msg').textContent=text; $('msg').hidden=!text }
+function message(text='',success=false){
+  $('msg').textContent=text;
+  $('msg').classList.toggle('success',success);
+  $('msg').hidden=!text;
+}
 function status(text){ $('status').textContent=text; $('status').className=text==='Watching'?'live':'' }
 function controls(){
   $('picker').hidden=!home||opened;
@@ -40,6 +44,7 @@ function controls(){
   $('expand').hidden=panel||!opened||!canExpand;
   $('sample').hidden=!panel||!watching||!demo||changes.length>0;
   $('open').hidden=home||opened||!session;
+  $('floatCard').hidden=panel||opened||!session;
   $('demo').hidden=opened||!demo;
   $('skip').disabled=!current || (pos===total && !queue.length);
   $('replay').disabled=!current;
@@ -187,38 +192,47 @@ function renderProjects(){
     label.append(el('small','',path));
     item.title=path;
     item.append(label);
-    item.onclick=()=>chooseProject(path);
+    item.onclick=()=>launch('keyflow_float',{path});
     list.append(item);
   }
   if(!list.childElementCount)list.append(el('p','',catalog.length?'No matching projects.':'No local projects found. Add one in Codex and refresh, or play the demo.'));
 }
-async function chooseProject(path){
+async function launch(name,args={}){
   if($('refresh').disabled||opened)return;
   const token=epoch;
-  $('refresh').disabled=$('demo').disabled=true;
-  $('projects').inert=true;
+  function busy(value){
+    for(const id of ['refresh','demo','open','floatHome','floatCard'])$(id).disabled=value;
+    $('projects').inert=value;
+  }
+  busy(true);
   message();
   try{
-    const res=await request('tools/call',{name:'keyflow_projects',arguments:path?{path}:{}});
+    const res=await request('tools/call',{name,arguments:args});
     if(token!==epoch)return;
-    if(res?.isError||!res?._meta)throw Error(res?.content?.[0]?.text||'Could not load projects.');
-    if(!path){catalog=res._meta.projects;demo=res._meta.demo;renderProjects();controls();return}
-    if(!res._meta.session)throw Error('Select a readable project.');
-    session=res._meta.session;
-    $('project').textContent=res._meta.project;
-    $('project').title=res._meta.path;
-    if(document.hidden)resumePanel=true;
-    else $('open').click();
+    if(!res||res.isError)throw Error(res?.content?.[0]?.text||'Could not reach Keyflow.');
+    if(name==='keyflow_float'){
+      message(home?'Floating window opened. Select a chat in the sidebar to keep working.':'Floating window opened.',true);
+      return;
+    }
+    if(!Array.isArray(res._meta?.projects))throw Error('Could not load projects.');
+    catalog=res._meta.projects;
+    renderProjects();
   }catch(e){if(token===epoch)message(e.message)}
-  finally{$('projects').inert=false;$('refresh').disabled=$('demo').disabled=false}
+  finally{busy(false)}
 }
 $('filter').oninput=renderProjects;
-$('refresh').onclick=()=>chooseProject();
+$('refresh').onclick=()=>launch('keyflow_projects');
+$('floatHome').onclick=$('floatCard').onclick=()=>launch('keyflow_float');
 function attach(meta){
   if(!meta?.demo || opened || (panel && attached))return;
   attached=true;
   session=meta.session; demo=meta.demo;
-  if(home){catalog=meta.projects||[];renderProjects();controls();return}
+  if(home){
+    $('floatHome').disabled=false;
+    catalog=meta.projects||[];
+    renderProjects();controls();return;
+  }
+  if(!panel)$('open').classList.remove('primary');
   $('project').textContent=meta.project||'Show your work.';
   $('project').title=meta.path||'Play a NumPy example';
   $('open').title=meta.path?'Watch '+meta.path:'';
@@ -302,7 +316,7 @@ document.addEventListener('visibilitychange',()=>{
 });
 controls();
 if(window.parent!==window){
-  request('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'Keyflow',version:'0.3.0'},appCapabilities:{}})
+  request('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'Keyflow',version:'0.4.0'},appCapabilities:{}})
     .then(r=>{
       context(r.hostContext);
       send({method:'ui/notifications/initialized',params:{}});

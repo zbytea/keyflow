@@ -61,6 +61,11 @@ select{color:var(--green);background:var(--wash);font-variant-numeric:tabular-nu
 #history span{overflow:hidden;text-overflow:ellipsis}
 #history small{margin-left:auto;color:var(--soft)}
 #msg{color:var(--rose);padding:6px 12px 12px;font-size:12px;overflow-wrap:anywhere}
+#msg.success{color:var(--green)}
+#floatCard{padding-inline:10px}
+@media(max-width:510px){#floatCard .wide,#open .wide{display:none}}
+@media(max-width:370px){header:has(#floatCard:not([hidden])) #project{display:none}}
+@media(max-width:310px){header:has(#floatCard:not([hidden])){flex-wrap:wrap}}
 @media(max-width:430px){#project{max-width:25vw}.row code{font-size:12px}.no{width:27px}.sign{width:18px}header{padding:8px;gap:5px}footer{padding:6px}button{font-size:12px;padding:5px 6px}#status:not(.live){display:none}}
 @media(prefers-reduced-motion:reduce){.cursor:after{animation:none}}
 :root[data-panel] main{border:0;border-radius:0;display:flex;flex-direction:column;min-height:280px;height:100dvh}
@@ -69,11 +74,13 @@ select{color:var(--green);background:var(--wash);font-variant-numeric:tabular-nu
 :root[data-panel] #project{max-width:none}
 :root[data-panel] #idle{font-size:clamp(13px,3.6vw,18px)}
 #sample{margin:16px auto 0;color:var(--green);background:var(--wash)}
-#picker{flex:1;min-height:0;overflow:auto;padding:clamp(18px,7vh,70px) 18px 24px}
+#picker{flex:1;min-height:0;overflow:auto;padding:clamp(18px,6vh,64px) 18px 100px}
 #picker>div{max-width:640px;margin:auto}
 #picker h1{font-size:clamp(22px,4vw,32px);letter-spacing:-.04em;margin:0 0 10px}
 #picker p{color:var(--soft);margin:0;line-height:1.5}
-#picker .group{margin:24px 0 10px}
+#floatHome{margin:16px 0 28px;padding:11px 16px;font-size:14px}
+#picker h2{margin:0;font-size:14px;font-weight:600}
+#picker .group{margin:12px 0 6px}
 #filter{flex:1;min-width:0;font:inherit;border:1px solid var(--trim);color:inherit;background:var(--code);padding:9px 12px;border-radius:9px;outline-color:var(--green)}
 #projects button{width:100%;text-align:left;gap:12px;justify-content:start;padding:13px 10px}
 #projects button:before{content:"›";font:22px/1 ui-monospace,monospace;background:var(--wash);color:var(--green);border-radius:9px;flex:none;padding:6px 11px}
@@ -82,7 +89,8 @@ select{color:var(--green);background:var(--wash);font-variant-numeric:tabular-nu
 #projects small{font:11px/1.5 ui-monospace,monospace;margin-top:3px;color:var(--soft)}
 #projects p{padding:16px 0}
 :root[data-home] header{border-bottom:1px solid var(--trim)}
-:root[data-home] #msg{order:-1;padding-top:10px}
+:root[data-home] #msg{padding:12px 18px;text-align:center;font-size:13px}
+:root[data-home] #msg.success{background:var(--wash)}
 </style></head>
 <body>
 <main id="card">
@@ -91,14 +99,20 @@ select{color:var(--green);background:var(--wash);font-variant-numeric:tabular-nu
 <strong>Keyflow</strong><span id="project">Show your work.</span><div class="spacer"></div>
 <span id="status" role="status"></span>
 <button id="demo" hidden>Play demo</button>
-<button class="primary" id="open" hidden>Open</button>
+<button class="primary" id="open" hidden><span>Open<span class="wide"> here</span></span></button>
+<button class="primary" id="floatCard" aria-label="Open floating window" title="Open floating window and follow the active Codex project" hidden>
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M6 16H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2"/><rect x="9" y="10" width="9" height="6" rx="1"/></svg>
+<span>Float<span class="wide">ing window</span></span></button>
 <button class="icon" id="expand" aria-label="Expand" title="Expand" hidden></button>
 <button class="icon" id="close" aria-label="Close Keyflow" title="Stop watching and close" hidden></button>
 </header>
+<div id="msg" role="status" hidden></div>
 <section id="picker" hidden>
 <div>
-<h1>Choose a project<span class="cursor"></span></h1>
-<p>Pick a local Codex project to watch new edits as they happen.</p>
+<h1>Watch edits while you chat<span class="cursor"></span></h1>
+<p>The floating window follows the project you’re working on in Codex.</p>
+<button class="primary" id="floatHome" disabled>Open floating window</button>
+<h2>Or pick a project to keep watching as you switch chats</h2>
 <div class="group"><input id="filter" type="search" placeholder="Find a project" aria-label="Find a project"><button id="refresh">Refresh</button></div>
 <div id="projects"></div>
 </div>
@@ -118,6 +132,5 @@ select{color:var(--green);background:var(--wash);font-variant-numeric:tabular-nu
 <button id="read" hidden>Mark all as read</button>
 <select id="rate" aria-label="Playback speed"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
 </footer></section>
-<div id="msg" role="alert" hidden></div>
 </main>
 <script src="player.js"></script></body></html>

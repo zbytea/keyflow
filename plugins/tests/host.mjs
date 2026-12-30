@@ -38,7 +38,12 @@ try{
   // Desktop builds the sidebar from the catalog before any thread is active.
   const catalog=await call('mcpServerStatus/list',{detail:'toolsAndAuthOnly',serverName:server});
   const home=catalog.data.find(s=>s.name===server).tools.keyflow_home;
-  assert.deepEqual(home._meta['openai/ui'].entrypoints,[{type:'global'}]);
+  const [launcher]=home._meta['openai/ui'].entrypoints;
+  assert.equal(launcher.type,'global');
+  assert.deepEqual(launcher.quickAction.target,{type:'tool',name:'keyflow_float',arguments:{}});
+  const float=catalog.data.find(s=>s.name===server).tools.keyflow_float;
+  assert.deepEqual(float._meta.ui.visibility,['app']);
+  assert(!float._meta.ui.resourceUri);
   assert.deepEqual(home._meta.ui.visibility,['app']);
   const view=await call('mcpServer/resource/read',{server,uri:home._meta.ui.resourceUri});
   assert(view.contents[0].text.includes('data-panel data-home'));
