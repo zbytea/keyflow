@@ -1,0 +1,110 @@
+// Integration fixture: the real macOS watcher and a local MCP Apps iframe.
+import assert from 'node:assert/strict';
+import {mkdir,mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join,resolve} from 'node:path';
+import {spawn} from 'node:child_process';
+import {createInterface} from 'node:readline';
+import {chromium} from '../../.build/browser-test/node_modules/playwright-core/index.mjs';
+const tmp=await mkdtemp(join(tmpdir(),'KeyflowTest-'));
+const root=join(tmp,'what-if');
+await mkdir(root);
+const file=join(root,'code.py');
+await writeFile(file,'import numpy as np\nx = 1\n');
+const child=spawn(resolve('.build/keyflow-market/plugins/keyflow/bin/keyflow'),[],{stdio:['pipe','pipe','inherit']});
+let next=0;
+const waiting=new Map();
+createInterface({input:child.stdout}).on('line',line=>{
+  const {id,error,result}=JSON.parse(line);
+  assert(!error);waiting.get(id)(result);waiting.delete(id);
+});
+function rpc(method,params={}){
+  return new Promise(done=>{
+    const id=++next;waiting.set(id,done);
+    child.stdin.write(JSON.stringify({id,method,params,jsonrpc:'2.0'})+'\n');
+  });
+}
+let browser;
+try{
+  await rpc('initialize',{protocolVersion:'2025-11-25'});
+  const tools=(await rpc('tools/list')).tools;
+  assert.deepEqual(tools[1]._meta.ui.visibility,['app']);
+  const uri=tools[0]._meta.ui.resourceUri;
+  const ui=(await rpc('resources/read',{uri})).contents[0];
+  assert.equal(ui.mimeType,'text/html;profile=mcp-app');
+  const open=directory=>rpc('tools/call',{name:'open_player',arguments:{directory}});
+  assert((await open('/')).isError);
+  const result=await open(root);
+  const session=result._meta.session;
+  const sync=action=>rpc('tools/call',{name:'player_sync',arguments:{action,session}});
+  assert.equal((await sync('poll'))._meta.active,false);
+  browser=await chromium.launch({headless:true,executablePath:process.env.KEYFLOW_TEST_BROWSER});
+  const page=await browser.newPage({viewport:{width:580,height:440}});
+  const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  page.setDefaultTimeout(7500);
+  await page.exposeFunction('hostCall',rpc);
+  await page.setContent('<style>body{margin:0}iframe{width:100%;border:0;height:400px}</style><iframe></iframe>');
+  await page.evaluate(({ui,result})=>{
+    const frame=document.querySelector('iframe');
+    window.addEventListener('message',async({data:m})=>{
+      const post=x=>frame.contentWindow.postMessage({jsonrpc:'2.0',...x},'*');
+      if(m.method==='ui/initialize')post({id:m.id,result:{hostContext:{availableDisplayModes:['inline','fullscreen'],theme:'light'}}});
+      if(m.method==='ui/notifications/initialized')post({method:'ui/notifications/tool-result',params:result});
+      if(m.method==='tools/call')post({id:m.id,result:await window.hostCall(m.method,m.params)});
+      if(m.method==='ui/request-display-mode')post({id:m.id,result:{displayMode:m.params.mode}});
+    });
+    frame.srcdoc=ui.text;
+  },{ui,result});
+  const f=page.frameLocator('iframe'),by=id=>f.locator('#'+id);
+  const shot=async name=>by('card').screenshot({path:'.build/keyflow-'+name+'.png'});
+  await by('open').waitFor();
+  await shot('entry');
+  await by('demo').click();
+  await by('lines').getByText('print(p.round(3))',{exact:true}).waitFor();
+  await shot('demo');
+  assert.equal((await sync('poll'))._meta.active,false);
+  await by('close').click();
+  await by('open').click();
+  await f.getByText('Watching',{exact:true}).waitFor();
+  await by('pause').click();
+  await writeFile(file,'import numpy as np\nx = 2\nprint(x)\n');
+  await f.getByText('History · 1',{exact:true}).waitFor();
+  await by('pause').click();
+  await by('lines').getByText('print(x)',{exact:true}).waitFor();
+  await shot('live');
+  await by('rate').selectOption('4');
+  await by('pause').click();
+  await writeFile(file,'x = 3\n');
+  await f.getByText('History · 2',{exact:true}).waitFor();
+  await by('read').click();
+  await by('files').click();
+  assert.equal(await by('history').locator('button').count(),2);
+  await by('history').locator('button').last().click();
+  await by('lines').getByText('print(x)',{exact:true}).waitFor();
+  await page.setViewportSize({width:330,height:420});
+  await page.evaluate(()=>document.querySelector('iframe').contentWindow.postMessage({jsonrpc:'2.0',method:'ui/notifications/host-context-changed',params:{theme:'dark'}},'*'));
+  await shot('compact');
+  await by('pause').click();
+  await Promise.all(Array.from({length:49},(_,i)=>writeFile(join(root,'batch-'+i+'.py'),'v = '+i)));
+  await by('read').click();
+  await f.getByText('History · 51',{exact:true}).waitFor();
+  assert(await by('read').isHidden());
+  await by('pause').click();
+  await writeFile(file,'x = 4\n');
+  await by('lines').getByText('x = 4',{exact:true}).waitFor();
+  await by('close').click();
+  await page.waitForTimeout(250);
+  assert.equal((await sync('poll'))._meta.active,false);
+  assert.equal((await sync('poll'))._meta.events.length,0);
+  await writeFile(file,'ignored = 42\n');
+  await by('open').click();
+  await f.getByText('Watching',{exact:true}).waitFor();
+  assert.equal((await sync('poll'))._meta.events.length,0);
+  await page.close();
+  await new Promise(r=>setTimeout(r,9600));
+  assert.equal((await sync('poll'))._meta.active,false);
+  assert.deepEqual(errors,[]);
+  console.log('PASS: widget, demo, real saves, pause, speed, history, mark read, close, reopen, lease expiry');
+}finally{
+  await browser?.close();child.stdin.end();await rm(tmp,{recursive:true,force:true});
+}

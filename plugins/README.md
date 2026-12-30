@@ -1,0 +1,58 @@
+# Keyflow for Codex
+
+在本地 Codex 对话里按需打开逐字回放。插件和 macOS 浮窗可以分别使用，插件不会启动或关闭 Keyflow.app。
+
+![Keyflow 插件示例](preview.png)
+
+## 使用
+
+1. 在本地项目里新建 Codex 对话，在输入框输入 `$keyflow`，从建议中选择 Keyflow 技能。完整技能名为 `keyflow:keyflow`。也可以选中插件后说「打开 Keyflow，监听当前项目」。
+2. 先核对卡片上的项目名，悬停可看完整路径。点 **Open** 开始监听。出现 **Watching** 后，保存代码就能看到逐字回放。点 **Play demo** 可以预览 NumPy 示例，不会监听项目。
+3. 点 **History** 选择最近的保存记录。点击 **Mark all as read** 跳过当前这批连播。播放速度可选 0.5×、1×、2×、4×。
+4. 点 **×** 停止监听、清空本次历史并收起面板。卡片里的 **Open** 可以再次开启。切换项目时，在对应对话里调出新的卡片。
+
+入口是对话中的 [MCP Apps 交互卡片](https://developers.openai.com/plugins/build/chatgpt-ui)。宿主支持时会显示全屏按钮。仅有文本输出的客户端无法显示播放器。本版不向 Codex 原生工具栏添加按钮，也不接管整个桌面或执行命令。
+
+## 本地安装
+
+需要 macOS 13 或以上、Xcode Command Line Tools 和支持本地插件的 Codex CLI。双击本目录的 `install.command`，或在仓库根目录运行以下命令。
+
+```sh
+./plugins/install.command
+```
+
+安装器编译本地 Swift 组件并注册个人插件源 `keyflow-local`。安装后新建对话，如未出现入口可重启 Codex。请保留仓库内的 `.build/keyflow-market/`，移动仓库后需移除旧插件源再安装。无需 Python、Node 或外部服务即可运行。
+
+只构建可以运行 `./plugins/build.sh`。卸载开发版使用以下命令，不影响原版 App。
+
+```sh
+codex plugin remove keyflow@keyflow-local
+codex plugin marketplace remove keyflow-local
+```
+
+## 数据与生命周期
+
+- Codex 可以先启动轻量的本地 stdio 服务。插件不安装全局钩子，不监听网络端口。只有打开面板时才创建 macOS 文件监听器。点 × 后释放监听器，宿主异常卸载卡片或停止发消息约 8 至 9 秒后也会停止监听。重开时以当前文件为基线。
+- 每个面板单独绑定一个本地目录，最多同时监听三个目录。插件会捕获该目录下所有符合条件的保存，无法判断是用户还是 AI 写入。监听和差异计算共用原版的 Watcher 和 Patch，保留最近 64 条回放，特别大的预览会截断。插件不采集终端日志。
+- 差异内容通过本机 MCP 工具结果的 `_meta` 传给宿主里的卡片，普通工具文本仅返回状态。插件不向外部站点传输文件，不持久化回放。仅在信任的项目和客户端中开启，注意屏幕共享时的代码内容。
+- 本地卡片由 Codex 的工具会话提供。原会话失效或长时间未使用时，可在当前对话重新调用 Keyflow。
+
+## 测试
+
+在仓库根目录用临时 Codex 配置验证插件加载、技能发现、界面资源和工具调用。测试不发送用户提示词。
+
+```sh
+mkdir -p .build/plugin-home
+CODEX_HOME="$PWD/.build/plugin-home" ./plugins/install.command
+CODEX_HOME="$PWD/.build/plugin-home" node plugins/tests/host.mjs
+```
+
+浏览器测试需要能使用 FSEvents 的 macOS 环境、Node 和 Chromium。使用本地 Chromium 时可设置 `KEYFLOW_TEST_BROWSER` 指向可执行文件。
+
+```sh
+npm install --prefix .build/browser-test playwright-core@1.62.1
+.build/browser-test/node_modules/.bin/playwright-core install chromium
+node plugins/tests/player.mjs
+```
+
+浏览器测试用本地 iframe 模拟宿主消息，连接真实 Swift 进程，验证逐字动画、保存、49 条批量已读、重开和超时释放。它不模拟用户账号下的 Codex 桌面界面。

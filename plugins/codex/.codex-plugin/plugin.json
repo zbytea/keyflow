@@ -1,0 +1,15 @@
+{
+  "name": "keyflow",
+  "version": "0.1.0",
+  "description": "Watch local code changes type themselves out inside your conversation.",
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Keyflow",
+    "shortDescription": "Replay saved edits, one character at a time.",
+    "longDescription": "Watch your project in a live, interactive code player. Browse recent edits, change speed, or skip to the latest save. Runs locally without Keyflow.app.",
+    "category": "Developer Tools",
+    "brandColor": "#087B63",
+    "defaultPrompt": ["打开 Keyflow，回放当前项目的代码改动。", "Play the Keyflow demo."]
+  }
+}

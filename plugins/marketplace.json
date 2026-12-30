@@ -1,0 +1,10 @@
+{
+  "name": "keyflow-local",
+  "interface": { "displayName": "Keyflow Local" },
+  "plugins": [{
+    "name": "keyflow",
+    "source": { "source": "local", "path": "./plugins/keyflow" },
+    "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+    "category": "Developer Tools"
+  }]
+}
